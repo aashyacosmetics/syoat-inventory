@@ -414,7 +414,7 @@
       "routes": [
         "POST"
       ],
-      "currentGate": "Valid session + central capability amazon.shipments.create; existing handler domain rules also apply",
+      "currentGate": "Valid session + central capability amazon.shipments.create; rejects ItemType=Freebie plan lines; existing handler domain rules also apply",
       "targetCapability": "amazon.shipments.create"
     },
     {

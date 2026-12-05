@@ -97,6 +97,23 @@ Phase 2 owns only the stock-affecting warehouse fulfilment lifecycle and its rec
 - Migrate to a managed database/API when objective thresholds require it.
 - Preserve the portal's domain contracts and user workflows during migration.
 
+## Owner protection-mode milestone — at 95% project completion
+
+Status: deferred by D-038 until the owner explicitly confirms the overall project is 95% complete.
+
+- Pause feature work and take verified local and cloud backups.
+- Review collaborators, deploy keys, installed GitHub Apps, webhooks, Actions secrets, account two-factor authentication and recovery access.
+- Move complete source, Apps Script backend, tests, engineering records and internal documentation into a private access-restricted repository.
+- Publish only the minimum browser assets from a separate controlled public deployment repository if GitHub Pages remains the production host.
+- Preserve the live application URL where practical, or complete a controlled URL/configuration transition with staff verification.
+- Retain protected-branch review, required checks, secret protection, rollback evidence and updated local remotes after migration.
+
+Exit criteria:
+
+- Internal source and documents are no longer publicly readable from the active repository.
+- The live ERP remains available and backend authorization still protects every operation.
+- Owner-approved access, backup, rollback and post-migration verification evidence is recorded.
+
 ## Priority rule
 
 Security vulnerabilities, inventory corruption risks, access-control failures, and unreconciled stock take priority over new screens and modules.

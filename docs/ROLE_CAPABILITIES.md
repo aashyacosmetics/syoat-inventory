@@ -1,6 +1,6 @@
 # Role and Capability Matrix
 
-Status: production access policy remains unchanged; deployed backend `3.2-phase2-fba-snapshot-supersession.1` includes the Founder-only read-only baseline audit under `system.health.view` and retains the Founder-only historical FBA migration capability. Production-accepted same-date snapshot replacement adds no capability: it remains under `amazon.reconciliation.create`, with backend validation of the active import token and normal PIN reconfirmation.
+Status: production access policy remains unchanged; local backend candidate `3.2-phase2-fba-freebie-integrity.1` adds no capability and retains all deployed authorization rules. The production-accepted same-date snapshot replacement remains under `amazon.reconciliation.create`, while the Founder-only baseline/historical controls remain under their existing capabilities.
 
 ## Enforcement model
 
@@ -74,6 +74,7 @@ These feature settings are an additional gate. They do not replace the server-si
 - FBA shipment unlink is Founder/Co-Founder only.
 - Warehouse and Warehouse Operator may read the minimal open-FBA-shipment picker only while recording an authorized FBA Dispatch. This does not grant `amazon.shipments.view` or the Amazon module.
 - During an authorized FBA Dispatch, the same operator may optionally enter active `ItemType=Freebie` products and actual whole-number packed quantities. The backend creates a separate linked `Samples` draft; this does not grant approval rights and never places the freebie in FBA Transit. Approvers must approve the FBA Dispatch before its linked freebie draft.
+- Freebies are rejected from FBA shipment plans and from FBA Dispatch/FBA Receipt creation and approval. Shipment option and lifecycle reads exclude preserved historical Freebie rows. This validation is a business invariant inside existing shipment/movement capabilities, not a new permission.
 - Support-ticket management is Founder/Co-Founder/Operations Manager only.
 - Amazon management is Founder/Co-Founder/Admin/Manager/Warehouse Manager only.
 - FBA shipment lifecycle is backend-derived from Approved dispatch/receipt evidence for every role. Amazon managers may reconcile metadata and link corrections within their capability, but cannot manually force `In Transit`, `Receiving` or `Received`; premature closure fails closed.
@@ -99,7 +100,7 @@ Module-specific data remains restricted. Staff, support, purchasing, Amazon and 
 
 ## Action-level source
 
-The exact mapping of all 56 routed actions is in:
+The exact mapping of all 57 routed actions is in:
 
 - `Code.gs` → `ACTION_CAPABILITIES`
 - `config/api-catalog.json`

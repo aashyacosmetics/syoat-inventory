@@ -53,6 +53,22 @@ The current local implementation preserves the four-digit numeric UI, supports f
 
 The local Work Package 6 implementation satisfies the private-file delivery and safe-error design in `PRIVATE_FILES_AND_OPERATIONS.md`. Existing live Drive files are unchanged until the owner runs the documented audit and migration after a coordinated deployment.
 
+## Repository exposure and deferred protection mode
+
+The owner confirmed D-038 on 2026-11-23. The current repository is public because its `main` branch directly publishes the live GitHub Pages frontend. Full repository separation is deferred until the owner explicitly declares the project 95% complete. At that checkpoint, feature work pauses while the full source/backend/test/documentation history moves to a private access-restricted repository and a separate public repository retains only the minimum assets required to serve the browser application.
+
+Until that migration is complete:
+
+- treat every committed file, closed pull request and historical commit as publicly readable;
+- keep `main` behind the active pull-request, required-check, no-force-push and no-deletion ruleset;
+- keep Secret Protection and push protection enabled;
+- never commit credentials, PIN material, session tokens, private file URLs, private workbook/Drive identifiers or production-only secrets;
+- periodically review collaborators, deploy keys, installed GitHub Apps, webhooks and Actions secrets;
+- keep backend authorization authoritative because browser assets and the Apps Script endpoint are necessarily observable by users;
+- contain any detected secret or unauthorized access immediately rather than waiting for the 95% checkpoint.
+
+Changing the current repository directly from public to private is not an isolated visibility action: it can unpublish the production GitHub Pages site. The protection-mode release therefore requires a tested hosting transition, backup and rollback plan before the visibility change.
+
 ## Session requirements
 
 - Tokens are random, unguessable, scoped to one employee, time-limited, and revocable.

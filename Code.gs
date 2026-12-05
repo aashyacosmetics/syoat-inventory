@@ -60,7 +60,7 @@ const WRITE_CONFIG = {
 };
 
 const OPERATIONS_CONFIG = {
-  VERSION:               "3.2-phase2-fba-snapshot-supersession.1",
+  VERSION:               "3.2-phase2-fba-freebie-integrity.1",
   ERROR_PROPERTY_PREFIX: "SYOAT_OPERATIONAL_ERROR_",
   ERROR_RETENTION_DAYS:  90,
   MAX_ERROR_RECORDS:     100,
@@ -3170,12 +3170,36 @@ const FBA_SHIPMENT_AMAZON_REFERENCE_FIELD = "AmazonReferenceID";
 // Manager can do). Founder/Co-Founder only, matching how Reversal is gated.
 const UNLINK_SHIPMENT_ROLES = ["Founder","Co-Founder"];
 
+function fbaFreebieProductIDs() {
+  const result = {};
+  sheetToObjects(SHEETS.PRODUCTS).forEach(function (product) {
+    if (String(product.ItemType || "").trim().toLowerCase() === "freebie") {
+      result[String(product.ProductID || "").trim()] = true;
+    }
+  });
+  return result;
+}
+
+function assertNoFbaWorkflowFreebies(lines, workflowName, freebieProductIDs) {
+  const freebies = freebieProductIDs || fbaFreebieProductIDs();
+  const found = {};
+  (lines || []).forEach(function (line) {
+    const productID = String(line.ProductID || line.productID || "").trim();
+    if (freebies[productID]) found[productID] = true;
+  });
+  const productIDs = Object.keys(found);
+  if (productIDs.length) {
+    throw new Error("Invalid " + workflowName + ": Freebie products must be recorded only as a separate linked Samples movement and must never enter FBA Transit or FBA Receipt: " + productIDs.join(", "));
+  }
+}
+
 // { [ShipmentID]: { shipped: {[ProductID]: qty}, received: {[ProductID]: qty} } }
 // — summed from Approved FBA Dispatch / FBA Receipt movements whose
 // Movement_Headers.AmazonShipmentID matches. Mirrors receivedQtyByPO()'s
 // derive-don't-store pattern.
-function shipmentQtyTotals() {
+function shipmentQtyTotals(freebieProductIDs) {
   const result = {};
+  const freebies = freebieProductIDs || fbaFreebieProductIDs();
   const headers = sheetToObjects(SHEETS.MOV_HEADERS)
     .filter(h => h.Status === "Approved" && h.AmazonShipmentID &&
       (h.MovementType === "FBA Dispatch" || h.MovementType === "FBA Receipt"));
@@ -3184,6 +3208,7 @@ function shipmentQtyTotals() {
   sheetToObjects(SHEETS.MOV_LINES).forEach(line => {
     const h = headerByMovID[line.MovementID];
     if (!h) return;
+    if (freebies[String(line.ProductID || "").trim()]) return;
     const sid = h.AmazonShipmentID;
     result[sid] = result[sid] || { shipped: {}, received: {} };
     const bucket = h.MovementType === "FBA Dispatch" ? result[sid].shipped : result[sid].received;
@@ -3204,10 +3229,12 @@ function deriveFbaShipmentLifecycle(shipmentID, data) {
   if (!shipment) throw new Error("ShipmentID not found: " + shipmentID);
 
   const allLines = data.lines || sheetToObjects(SHEETS.FBA_SHIPMENT_LINES);
-  const totalsByShipment = data.totals || shipmentQtyTotals();
+  const freebies = data.freebieProductIDs || fbaFreebieProductIDs();
+  const totalsByShipment = data.totals || shipmentQtyTotals(freebies);
   const totals = totalsByShipment[shipment.ShipmentID] || { shipped: {}, received: {} };
   const expected = {};
-  allLines.filter(line => String(line.ShipmentID) === String(shipment.ShipmentID)).forEach(line => {
+  const shipmentPlanLines = allLines.filter(line => String(line.ShipmentID) === String(shipment.ShipmentID));
+  shipmentPlanLines.filter(line => !freebies[String(line.ProductID || "").trim()]).forEach(line => {
     const productID = String(line.ProductID || "");
     expected[productID] = (expected[productID] || 0) + (parseFloat(line.ExpectedQty) || 0);
   });
@@ -3265,6 +3292,10 @@ function deriveFbaShipmentLifecycle(shipmentID, data) {
     totalExpected: totalExpected,
     totalDispatched: totalDispatched,
     totalReceived: totalReceived,
+    excludedFreebiePlanLines: shipmentPlanLines.filter(line => freebies[String(line.ProductID || "").trim()]).length,
+    excludedFreebiePlanQty: shipmentPlanLines
+      .filter(line => freebies[String(line.ProductID || "").trim()])
+      .reduce((sum, line) => sum + (parseFloat(line.ExpectedQty) || 0), 0),
     remainingToDispatch: lines.reduce((sum, line) => sum + line.remainingToDispatch, 0),
     remainingInTransit: lines.reduce((sum, line) => sum + line.remainingInTransit, 0),
     reason: reason,
@@ -3299,17 +3330,18 @@ function getFbaDispatchShipmentOptions(staff) {
   requireRole(staff, ["Founder","Co-Founder","Admin","Manager","Warehouse Manager","Warehouse","Warehouse Operator"]);
   checkFeatureGate("FBA Dispatch", staff.Role);
 
-  const totals = shipmentQtyTotals();
+  const freebies = fbaFreebieProductIDs();
+  const totals = shipmentQtyTotals(freebies);
   const allLines = sheetToObjects(SHEETS.FBA_SHIPMENT_LINES);
   const shipments = sheetToObjects(SHEETS.FBA_SHIPMENTS);
-  const lifecycleData = { shipments: shipments, lines: allLines, totals: totals };
+  const lifecycleData = { shipments: shipments, lines: allLines, totals: totals, freebieProductIDs: freebies };
   return shipments
     .filter(shipment => !deriveFbaShipmentLifecycle(shipment.ShipmentID, lifecycleData).closureReady)
     .map(shipment => {
       const lifecycle = deriveFbaShipmentLifecycle(shipment.ShipmentID, lifecycleData);
       const shipped = (totals[shipment.ShipmentID] && totals[shipment.ShipmentID].shipped) || {};
       const lines = allLines
-        .filter(line => line.ShipmentID === shipment.ShipmentID)
+        .filter(line => line.ShipmentID === shipment.ShipmentID && !freebies[String(line.ProductID || "").trim()])
         .map(line => {
           const expectedQty = parseFloat(line.ExpectedQty) || 0;
           const dispatchedQty = parseFloat(shipped[line.ProductID]) || 0;
@@ -3340,17 +3372,18 @@ function getFbaReceiptShipmentOptions(staff) {
   requireRole(staff, FBA_SHIPMENT_ROLES);
   checkFeatureGate("FBA Receipt", staff.Role);
 
-  const totals = shipmentQtyTotals();
+  const freebies = fbaFreebieProductIDs();
+  const totals = shipmentQtyTotals(freebies);
   const allLines = sheetToObjects(SHEETS.FBA_SHIPMENT_LINES);
   const shipments = sheetToObjects(SHEETS.FBA_SHIPMENTS);
-  const lifecycleData = { shipments: shipments, lines: allLines, totals: totals };
+  const lifecycleData = { shipments: shipments, lines: allLines, totals: totals, freebieProductIDs: freebies };
   return shipments
     .map(shipment => {
       const lifecycle = deriveFbaShipmentLifecycle(shipment.ShipmentID, lifecycleData);
       const shipmentTotals = totals[shipment.ShipmentID] || { shipped: {}, received: {} };
       const productIDs = {};
       allLines
-        .filter(line => line.ShipmentID === shipment.ShipmentID)
+        .filter(line => line.ShipmentID === shipment.ShipmentID && !freebies[String(line.ProductID || "").trim()])
         .forEach(line => { productIDs[String(line.ProductID)] = true; });
       Object.keys(shipmentTotals.shipped || {}).forEach(productID => { productIDs[String(productID)] = true; });
 
@@ -3380,6 +3413,8 @@ function getFbaReceiptShipmentOptions(staff) {
 function assertFbaDispatchShipmentPlan(header, lines) {
   const movementType = String(header.MovementType || header.movementType || "");
   if (movementType !== "FBA Dispatch") return;
+  const freebies = fbaFreebieProductIDs();
+  assertNoFbaWorkflowFreebies(lines, "FBA Dispatch", freebies);
 
   const shipmentID = String(header.AmazonShipmentID || header.amazonShipmentID || "").trim();
   const referenceNumber = String(header.ReferenceNumber || header.referenceNumber || "").trim();
@@ -3394,7 +3429,7 @@ function assertFbaDispatchShipmentPlan(header, lines) {
 
   const shipment = sheetToObjects(SHEETS.FBA_SHIPMENTS).find(row => row.ShipmentID === shipmentID);
   if (!shipment) throw new Error("FBA shipment not found: " + shipmentID);
-  const lifecycle = deriveFbaShipmentLifecycle(shipmentID);
+  const lifecycle = deriveFbaShipmentLifecycle(shipmentID, { freebieProductIDs: freebies });
   if (lifecycle.closureReady) {
     throw new Error("Invalid FBA Dispatch: shipment " + shipmentID + " is already closed by approved receipt evidence.");
   }
@@ -3417,9 +3452,9 @@ function assertFbaDispatchShipmentPlan(header, lines) {
 
   const expected = {};
   sheetToObjects(SHEETS.FBA_SHIPMENT_LINES)
-    .filter(line => line.ShipmentID === shipmentID)
+    .filter(line => line.ShipmentID === shipmentID && !freebies[String(line.ProductID || "").trim()])
     .forEach(line => { expected[line.ProductID] = (expected[line.ProductID] || 0) + (parseFloat(line.ExpectedQty) || 0); });
-  const dispatched = (shipmentQtyTotals()[shipmentID] || { shipped: {} }).shipped || {};
+  const dispatched = (shipmentQtyTotals(freebies)[shipmentID] || { shipped: {} }).shipped || {};
   const requested = {};
   lines.forEach(line => {
     const productID = String(line.ProductID || line.productID || "");
@@ -3440,6 +3475,8 @@ function assertFbaDispatchShipmentPlan(header, lines) {
 function assertFbaReceiptShipmentPlan(header, lines) {
   const movementType = String(header.MovementType || header.movementType || "");
   if (movementType !== "FBA Receipt") return;
+  const freebies = fbaFreebieProductIDs();
+  assertNoFbaWorkflowFreebies(lines, "FBA Receipt", freebies);
 
   const shipmentID = String(header.AmazonShipmentID || header.amazonShipmentID || "").trim();
   const referenceNumber = String(header.ReferenceNumber || header.referenceNumber || "").trim();
@@ -3473,7 +3510,7 @@ function assertFbaReceiptShipmentPlan(header, lines) {
   }
   if (Object.prototype.hasOwnProperty.call(header, "amazonDestinationFC")) header.amazonDestinationFC = plannedFC;
 
-  const totals = shipmentQtyTotals()[shipmentID] || { shipped: {}, received: {} };
+  const totals = shipmentQtyTotals(freebies)[shipmentID] || { shipped: {}, received: {} };
   const requested = {};
   lines.forEach(line => {
     const productID = String(line.ProductID || line.productID || "");
@@ -3498,8 +3535,9 @@ function getFbaShipments(params) {
   params = params || {};
   let headers = sheetToObjects(SHEETS.FBA_SHIPMENTS);
   const allLines = sheetToObjects(SHEETS.FBA_SHIPMENT_LINES);
-  const totals = shipmentQtyTotals();
-  const lifecycleData = { shipments: headers, lines: allLines, totals: totals };
+  const freebies = fbaFreebieProductIDs();
+  const totals = shipmentQtyTotals(freebies);
+  const lifecycleData = { shipments: headers, lines: allLines, totals: totals, freebieProductIDs: freebies };
   headers = headers.map(header => {
     const lifecycle = deriveFbaShipmentLifecycle(header.ShipmentID, lifecycleData);
     return Object.assign({}, header, {
@@ -3523,11 +3561,14 @@ function getFbaShipments(params) {
     const movLines = sheetToObjects(SHEETS.MOV_LINES);
     headers = headers.map(h => ({
       ...h,
-      lines: allLines.filter(l => l.ShipmentID === h.ShipmentID).map(l => ({
+      lines: allLines.filter(l => l.ShipmentID === h.ShipmentID && !freebies[String(l.ProductID || "").trim()]).map(l => ({
         ...l,
         ShippedQty:  (totals[h.ShipmentID] && totals[h.ShipmentID].shipped[l.ProductID]) || 0,
         ReceivedQty: (totals[h.ShipmentID] && totals[h.ShipmentID].received[l.ProductID]) || 0,
       })),
+      excludedFreebiePlanLines: allLines
+        .filter(l => l.ShipmentID === h.ShipmentID && freebies[String(l.ProductID || "").trim()])
+        .map(l => ({ ...l, StockWorkflowExcluded: true })),
       linkedMovements: movHeaders.filter(m => m.AmazonShipmentID === h.ShipmentID).map(m => ({
         MovementID: m.MovementID,
         MovementType: m.MovementType,
@@ -3561,6 +3602,7 @@ function createFbaShipment(body, staff) {
     throw new Error("Invalid FBA shipment: Amazon reference is already linked to shipment " + duplicateReference.ShipmentID + ": " + amazonReferenceID);
   }
   validateMovementLines(body.lines.map(line => ({ productID: line.productID, quantity: line.expectedQty })));
+  assertNoFbaWorkflowFreebies(body.lines, "FBA shipment plan");
 
   const shipmentID = nextID("SHIP");
   const ts = now();

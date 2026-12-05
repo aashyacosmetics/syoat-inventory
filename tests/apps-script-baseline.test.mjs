@@ -74,7 +74,7 @@ test("local Apps Script harness executes the health route", () => {
   assert.equal(response.success, true);
   assert.equal(response.data.service, "Syoat ERP");
   assert.equal(response.data.status, "ok");
-  assert.equal(response.data.version, "3.2-phase2-fba-snapshot-supersession.1");
+  assert.equal(response.data.version, "3.2-phase2-fba-freebie-integrity.1");
 });
 
 test("Founder inventory baseline audit reuses canonical stock and performs no writes", () => {
@@ -436,6 +436,9 @@ test("FBA shipment UI is evidence-driven and has no manual lifecycle advance", (
   const source = readProjectFile("syoat-app.js");
   assert.match(source, /Status updates automatically from approved dispatch and receipt evidence/);
   assert.match(source, /record approved Amazon receipt evidence → status updates automatically/);
+  assert.match(source, /Freebies are not shipment-plan lines/);
+  assert.match(source, /preserved historical Freebie plan line\(s\) are excluded from dispatch, receipt and shipment closure/);
+  assert.match(source, /String\(p\.ItemType \|\| ""\)\.trim\(\)\.toLowerCase\(\) !== "freebie"/);
   assert.doesNotMatch(source, /advance status → done/);
   assert.match(source, /"Receiving": "#b7793e"/);
   assert.doesNotMatch(source, /function advanceShipment/);
@@ -945,6 +948,158 @@ test("FBA shipment creation stores a normalized, unique Amazon reference", () =>
     lines: [{ productID: "TEST-P001", expectedQty: 2 }],
   }, { Email: "founder@example.invalid", Role: "Founder" }), /Column not found: AmazonReferenceID/);
   assert.equal(legacyHarness.call("sheetToObjects", "FBA_Shipment_Lines").length, originalLineCount);
+});
+
+test("FBA workflow rejects Freebie stock lines and excludes preserved historical Freebie evidence from shipment progress", () => {
+  const sheets = writeReadySheets();
+  sheets.Products = objectsToRows([
+    ...fixture.products.map(product => ({ ...product, ItemType: "Sellable" })),
+    {
+      ProductID: "TEST-F001",
+      SKU: "TEST-FREEBIE-001",
+      ProductName: "Test Freebie",
+      Status: "Active",
+      ReorderLevel: 0,
+      ItemType: "Freebie",
+    },
+  ], ["ProductID", "SKU", "ProductName", "Status", "ReorderLevel", "ItemType"]);
+  const appendObjectRow = (rows, object) => rows.push(rows[0].map(header => object[header] ?? ""));
+  appendObjectRow(sheets.FBA_Shipment_Lines, {
+    ShipmentLineID: "SHIP-TEST-001-L002",
+    ShipmentID: "SHIP-TEST-001",
+    ProductID: "TEST-F001",
+    ExpectedQty: 40,
+  });
+  appendObjectRow(sheets.Movement_Headers, {
+    MovementID: "MOV-LEGACY-FREEBIE-DISPATCH",
+    MovementType: "FBA Dispatch",
+    SourceLocationID: "MAIN_WH",
+    DestinationLocationID: "FBA_TRANSIT",
+    ReferenceNumber: "FBA15MTEST01",
+    AmazonShipmentID: "SHIP-TEST-001",
+    AmazonDestinationFC: "TEST_FC",
+    Status: "Approved",
+    EnteredByEmail: "founder@example.invalid",
+    ApprovedByEmail: "founder@example.invalid",
+  });
+  appendObjectRow(sheets.Movement_Lines, {
+    MovementLineID: "MOV-LEGACY-FREEBIE-DISPATCH-L001",
+    MovementID: "MOV-LEGACY-FREEBIE-DISPATCH",
+    ProductID: "TEST-F001",
+    Quantity: 40,
+  });
+  appendObjectRow(sheets.Movement_Headers, {
+    MovementID: "MOV-LEGACY-FREEBIE-RECEIPT",
+    MovementType: "FBA Receipt",
+    SourceLocationID: "FBA_TRANSIT",
+    DestinationLocationID: "FBA_ACCEPTED",
+    ReferenceNumber: "FBA15MTEST01",
+    AmazonShipmentID: "SHIP-TEST-001",
+    AmazonDestinationFC: "TEST_FC",
+    Status: "Approved",
+    EnteredByEmail: "founder@example.invalid",
+    ApprovedByEmail: "founder@example.invalid",
+  });
+  appendObjectRow(sheets.Movement_Lines, {
+    MovementLineID: "MOV-LEGACY-FREEBIE-RECEIPT-L001",
+    MovementID: "MOV-LEGACY-FREEBIE-RECEIPT",
+    ProductID: "TEST-F001",
+    Quantity: 40,
+  });
+  appendObjectRow(sheets.Movement_Headers, {
+    MovementID: "MOV-LEGACY-FREEBIE-DRAFT",
+    MovementType: "FBA Receipt",
+    SourceLocationID: "FBA_TRANSIT",
+    DestinationLocationID: "FBA_ACCEPTED",
+    ReferenceNumber: "FBA15MTEST01",
+    AmazonShipmentID: "SHIP-TEST-001",
+    AmazonDestinationFC: "TEST_FC",
+    Status: "Draft",
+    EnteredByEmail: "warehouse@example.invalid",
+  });
+  appendObjectRow(sheets.Movement_Lines, {
+    MovementLineID: "MOV-LEGACY-FREEBIE-DRAFT-L001",
+    MovementID: "MOV-LEGACY-FREEBIE-DRAFT",
+    ProductID: "TEST-F001",
+    Quantity: 1,
+  });
+
+  const harness = createAppsScriptHarness(sheets);
+  const signedIn = login(harness).data;
+  const beforeShipmentLines = harness.call("sheetToObjects", "FBA_Shipment_Lines").length;
+  const rejectedPlan = post(harness, {
+    action: "createFbaShipment",
+    sessionToken: signedIn.sessionToken,
+    requestId: "req-fba-freebie-plan-reject-0001",
+    amazonReferenceID: "FBA15MFREEBIE1",
+    destinationFC: "HYD3",
+    lines: [{ productID: "TEST-F001", expectedQty: 1 }],
+  });
+  assert.equal(rejectedPlan.success, false);
+  assert.match(rejectedPlan.error, /separate linked Samples movement/);
+  assert.equal(harness.call("sheetToObjects", "FBA_Shipment_Lines").length, beforeShipmentLines);
+
+  const rejectedDispatch = post(harness, {
+    action: "createMovement",
+    sessionToken: signedIn.sessionToken,
+    requestId: "req-fba-freebie-dispatch-reject-0001",
+    movementType: "FBA Dispatch",
+    sourceLocationID: "MAIN_WH",
+    destinationLocationID: "FBA_TRANSIT",
+    referenceNumber: "FBA15MTEST01",
+    amazonShipmentID: "SHIP-TEST-001",
+    amazonDestinationFC: "TEST_FC",
+    lines: [{ productID: "TEST-F001", quantity: 1 }],
+  });
+  assert.equal(rejectedDispatch.success, false);
+  assert.match(rejectedDispatch.error, /must never enter FBA Transit/);
+
+  const rejectedReceipt = post(harness, {
+    action: "createMovement",
+    sessionToken: signedIn.sessionToken,
+    requestId: "req-fba-freebie-receipt-reject-0001",
+    movementType: "FBA Receipt",
+    sourceLocationID: "FBA_TRANSIT",
+    destinationLocationID: "FBA_ACCEPTED",
+    referenceNumber: "FBA15MTEST01",
+    amazonShipmentID: "SHIP-TEST-001",
+    amazonDestinationFC: "TEST_FC",
+    lines: [{ productID: "TEST-F001", quantity: 1 }],
+  });
+  assert.equal(rejectedReceipt.success, false);
+  assert.match(rejectedReceipt.error, /must never enter FBA Transit or FBA Receipt/);
+
+  const rejectedApproval = post(harness, {
+    action: "approveMovement",
+    sessionToken: signedIn.sessionToken,
+    requestId: "req-fba-freebie-approval-reject-0001",
+    movementID: "MOV-LEGACY-FREEBIE-DRAFT",
+  });
+  assert.equal(rejectedApproval.success, false);
+  assert.match(rejectedApproval.error, /must never enter FBA Transit or FBA Receipt/);
+
+  const shipments = post(harness, {
+    action: "getFbaShipments",
+    sessionToken: signedIn.sessionToken,
+    includeLines: "true",
+  });
+  assert.equal(shipments.success, true, JSON.stringify(shipments));
+  const shipment = shipments.data.find(row => row.ShipmentID === "SHIP-TEST-001");
+  assert.deepEqual(shipment.lines.map(line => line.ProductID), ["TEST-P001"]);
+  assert.deepEqual(shipment.excludedFreebiePlanLines.map(line => line.ProductID), ["TEST-F001"]);
+  assert.equal(shipment.Closure.status, "Working");
+  assert.equal(shipment.Closure.excludedFreebiePlanQty, 40);
+
+  const dispatchOptions = post(harness, {
+    action: "getFbaDispatchShipmentOptions",
+    sessionToken: signedIn.sessionToken,
+  });
+  assert.deepEqual(dispatchOptions.data[0].lines.map(line => line.productID), ["TEST-P001"]);
+  const receiptOptions = post(harness, {
+    action: "getFbaReceiptShipmentOptions",
+    sessionToken: signedIn.sessionToken,
+  });
+  assert.deepEqual(receiptOptions.data, []);
 });
 
 test("FBA Dispatch requires an open shipment, matching Amazon reference, and planned remaining quantity", () => {
