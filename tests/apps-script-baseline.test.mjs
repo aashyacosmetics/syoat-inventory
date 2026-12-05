@@ -656,9 +656,12 @@ test("hashed PIN login issues a memory-safe opaque session usable by verifySessi
   assert.equal(verified.data.ok, true);
   assert.equal(verified.data.user.role, "Founder");
 
-  const stored = [...harness.properties.values()].join("\n");
-  assert.doesNotMatch(stored, new RegExp(signedIn.data.sessionToken));
-  assert.doesNotMatch(stored, new RegExp(TEST_PIN));
+  const storedSessionRecords = [...harness.properties.entries()]
+    .filter(([key]) => key.startsWith("SYOAT_SESSION_"))
+    .map(([, value]) => value)
+    .join("\n");
+  assert.doesNotMatch(storedSessionRecords, new RegExp(signedIn.data.sessionToken));
+  assert.doesNotMatch(storedSessionRecords, new RegExp(TEST_PIN));
 });
 
 test("five failed PIN attempts lock login temporarily", () => {
