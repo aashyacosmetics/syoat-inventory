@@ -17,7 +17,7 @@ const SYOAT_LOGO = "syoat-logo.png";
 // Keep this identical to the ?v= cache-buster in index.html — it is printed on
 // the login screen and in the console, so a stale value mislabels every
 // troubleshooting screenshot. (Was left at 20260712-live5 until 2026-08-06.)
-const BUILD_VERSION = "20261119-fba-snapshot-supersession.1";
+const BUILD_VERSION = "20261202-fba-freebie-integrity.1";
 try { console.log("%cSyoat ERP — build " + BUILD_VERSION, "color:#bd5d38;font-weight:bold;font-size:14px"); } catch (e) {}
 
 // ─────────────────────────────────────────────────────────────
@@ -4359,6 +4359,11 @@ function FbaReconcileTab(props) {
       if (!amazonReferenceID) throw new Error("Amazon Shipment ID / Reference is required.");
       if (!shpFC) throw new Error("Destination FC is required.");
       if (!lines.length) throw new Error("Add at least one product line with an expected quantity.");
+      var freebieLine = lines.find(function (line) {
+        var product = (products || []).find(function (item) { return item.ProductID === line.productID; });
+        return product && String(product.ItemType || "").trim().toLowerCase() === "freebie";
+      });
+      if (freebieLine) throw new Error("Freebies are not shipment-plan lines. Add the actual packed freebie later in the FBA Dispatch screen; it will be saved as a separate Samples draft.");
       await apiWrite("createFbaShipment", user.email, { amazonReferenceID: amazonReferenceID, destinationFC: shpFC, expectedDeliveryDate: shpEDD, lines: lines });
       notify("✅ Shipment created");
       setShpFormOpen(false); setShpAmazonRef(""); setShpFC(""); setShpEDD(""); setShpLines([{ productID: "", expectedQty: "" }]);
@@ -4767,7 +4772,7 @@ function FbaReconcileTab(props) {
           return /*#__PURE__*/React.createElement("div", { key: idx, style: { display: "flex", gap: 6, marginBottom: 6 } },
             /*#__PURE__*/React.createElement("select", { value: line.productID, onChange: function (e) { var copy = shpLines.slice(); copy[idx] = { ...copy[idx], productID: e.target.value }; setShpLines(copy); }, style: { flex: 2, padding: "7px 8px", borderRadius: 8, border: "1px solid #ccd3c4", fontSize: 12.5 } },
               /*#__PURE__*/React.createElement("option", { value: "" }, "Select product…"),
-              (products || []).map(function (p) { return /*#__PURE__*/React.createElement("option", { key: p.ProductID, value: p.ProductID }, p.ProductName); })),
+              (products || []).filter(function (p) { return p.Status === "Active" && String(p.ItemType || "").trim().toLowerCase() !== "freebie"; }).map(function (p) { return /*#__PURE__*/React.createElement("option", { key: p.ProductID, value: p.ProductID }, p.ProductName); })),
             /*#__PURE__*/React.createElement("input", { type: "number", min: "1", value: line.expectedQty, onChange: function (e) { var copy = shpLines.slice(); copy[idx] = { ...copy[idx], expectedQty: e.target.value }; setShpLines(copy); }, placeholder: "Qty", style: { width: 70, padding: "7px 8px", borderRadius: 8, border: "1px solid #ccd3c4", fontSize: 12.5 } }),
             shpLines.length > 1 && /*#__PURE__*/React.createElement("button", { onClick: function () { setShpLines(shpLines.filter(function (_, i) { return i !== idx; })); }, style: { border: "none", background: "none", color: "#b23a2e", fontSize: 16, cursor: "pointer" } }, "×"));
         }),
@@ -4819,6 +4824,8 @@ function FbaReconcileTab(props) {
                         /*#__PURE__*/React.createElement("span", null, nameOfProduct(l.ProductID)),
                         /*#__PURE__*/React.createElement("span", { style: { fontWeight: 700, color: ok ? "#4a7c59" : ((shipped > 0 || received > 0) ? "#a97b52" : "#a89680") } }, "dispatch " + shipped + "/" + ord + " · receipt " + received + "/" + shipped));
                     })),
+                  (s.excludedFreebiePlanLines || []).length > 0 && /*#__PURE__*/React.createElement("div", { style: { marginTop: 7, padding: "6px 8px", borderRadius: 8, background: "#fff4dc", color: "#8a5a16", fontSize: 10.5 } },
+                    (s.excludedFreebiePlanLines || []).length + " preserved historical Freebie plan line(s) are excluded from dispatch, receipt and shipment closure. Record actual packed freebies only through the separate Samples draft on FBA Dispatch."),
                   s.Closure && /*#__PURE__*/React.createElement("div", { style: { marginTop: 8, padding: "7px 9px", borderRadius: 8, background: s.Closure.closureReady ? "#e9f4e8" : "#f2eadc", color: s.Closure.closureReady ? "#365f3d" : "#6f573e", fontSize: 10.5 } },
                     s.Closure.reason + " Status updates automatically from approved dispatch and receipt evidence."),
                   (s.linkedMovements || []).length > 0 && /*#__PURE__*/React.createElement("div", { style: { marginTop: 9, paddingTop: 8, borderTop: "1px solid #e7d9c4" } },

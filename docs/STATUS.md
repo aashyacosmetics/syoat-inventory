@@ -1,6 +1,30 @@
 # Current Status and Handoff
 
-Last updated: 2026-11-21
+Last updated: 2026-12-03
+
+### 2026-12-03 — FBA Freebie integrity prevention prepared locally; production recovery remains paused
+
+- Status: local prevention candidate complete; production remains unchanged. Backend `3.2-phase2-fba-freebie-integrity.1` and frontend `20261202-fba-freebie-integrity.1` enforce D-031 across FBA shipment plans, Dispatch/Receipt creation, Draft approval, shipment option lists and evidence-derived lifecycle calculations.
+- Behavior: `ItemType=Freebie` products cannot enter an FBA shipment plan, FBA Dispatch line or FBA Receipt line. Genuine newly packed Freebies remain available only through the existing separate linked `Samples` Draft. Preserved historical Freebie plan/movement evidence remains auditable but is excluded from sellable dispatch, receipt and shipment-closure arithmetic.
+- Read-only production evidence: the current affected set is recorded in `docs/FBA_FREEBIE_INTEGRITY_RECOVERY.md`. Nine original historical dispatches were already corrected by `MOV-478`–`MOV-486` and require no further action. Recent affected evidence includes Approved dispatches `MOV-545`, `MOV-546`, `MOV-598`; Approved receipts `MOV-590`, `MOV-620`, `MOV-624`, `MOV-625`; and Draft receipts `MOV-589`, `MOV-592`, `MOV-619`, `MOV-621`, `MOV-622`, `MOV-623`.
+- Reconciliation: the recent wrong dispatch Freebie total is Wooden Comb 120 / Bath Loofah 80. Approved wrong receipts consumed Wooden Comb 108 / Bath Loofah 80, exactly explaining the inspected Transit remainder Wooden Comb 12 / Bath Loofah 0. No stock, movement state or Sheet row was changed during this read-only review.
+- Health closeout before coding: 12 reviewed validation-only recovery records and 12 historical temporary operational errors were closed; the owner then confirmed `auditWriteRecoveryRecords():[]` and Phase 2 health with empty recovery/unresolved arrays. This cleanup is separate from the Freebie business-data recovery.
+- Files changed: `Code.gs`, `syoat-app.js`, `index.html`, `config/api-catalog.json`, `tests/apps-script-baseline.test.mjs`, `tests/phase-2-performance.test.mjs`, `docs/FBA_FREEBIE_INTEGRITY_RECOVERY.md`, `docs/DATA_AND_INTEGRATIONS.md`, `docs/ROLE_CAPABILITIES.md`, `docs/API_CATALOG.md`, `docs/DECISIONS.md`, `docs/PHASE_2_PLAN.md`, `docs/CHANGELOG.md` and this handoff. Existing repository-protection documentation edits remain preserved.
+- Checks performed: backend/frontend syntax passed; all 105 automated tests passed (103 in the restricted full run plus the two localhost staging-isolation tests rerun with loopback permission); the 57-action API catalogue, environment-template isolation and `git diff --check` passed. The frontend diff is limited to 10 insertions and 3 deletions.
+- Production actions still required: protected review/merge; owner deployment of merged `Code.gs`; owner publication of `index.html` and `syoat-app.js`; verify the backend/frontend versions and the no-Freebie workflow behavior; then run recovery and system-health audits. Do not approve, reject or reverse the affected production movements during the prevention release.
+- Risks, blockers and next recommended task: Approved history cannot be edited, and mixed `MOV-590` cannot be reversed safely without a sellable-only replacement. Keep FBA approvals paused. After the prevention release is verified, implement and review the bounded fingerprinted recovery helper/preflight described in the recovery document; only then execute maker-checker correction. Resume the marketplace bridge after this integrity recovery is closed.
+
+### 2026-11-23 — Repository protection mode deferred to the owner-confirmed 95% checkpoint
+
+- Owner decision: D-038 records that the full private-source/public-deployment repository split will begin only when the owner explicitly confirms the overall ERP project is 95% complete. The percentage is an owner milestone, not a calculated repository metric.
+- Current exposure: `aashyacosmetics/syoat-inventory` remains public and its `main` branch continues to publish the live GitHub Pages ERP. Internal source and documentation therefore remain publicly readable until protection mode is executed.
+- Current controls verified: active `Protect main` ruleset, required repository verification, force-push/deletion protection, GitHub Secret Protection and push protection. GitHub displayed no unresolved secret-scanning alerts. Collaborator details remain pending owner email re-verification in GitHub sudo mode; dependency graph and Dependabot alerts were observed disabled.
+- Deferred migration scope: back up and pause feature work; review access/integrations; move source, backend, tests and internal documents to a private repository; keep only minimum browser-delivery assets in a controlled public Pages repository; verify live hosting, backend authorization, remotes and rollback before resuming work.
+- Interim boundary: no secret, PIN, token, private file URL or production credential may be committed. A credential leak, unauthorized collaborator or access-control vulnerability must be contained immediately and is not deferred to 95%.
+- Files changed: `docs/DECISIONS.md`, `docs/SECURITY_AND_ACCESS.md`, `docs/ROADMAP.md`, `docs/CHANGELOG.md` and this handoff. No application source, GitHub setting, repository visibility, Pages deployment, production configuration or live data changed.
+- Checks performed: documentation diff review and whitespace validation.
+- Production actions still required: none now. At the owner-confirmed 95% checkpoint, execute the recorded protection-mode migration before further feature expansion.
+- Next recommended task: continue the P1 channel-neutral marketplace inventory bridge under the existing protected-branch workflow.
 
 ### 2026-11-21 — P1 same-date Amazon FBA snapshot supersession accepted in production
 
