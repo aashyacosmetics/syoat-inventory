@@ -17,7 +17,7 @@ const SYOAT_LOGO = "syoat-logo.png";
 // Keep this identical to the ?v= cache-buster in index.html — it is printed on
 // the login screen and in the console, so a stale value mislabels every
 // troubleshooting screenshot. (Was left at 20260712-live5 until 2026-08-06.)
-const BUILD_VERSION = "20261202-fba-freebie-integrity.1";
+const BUILD_VERSION = "20261208-validation-rejection.1";
 try { console.log("%cSyoat ERP — build " + BUILD_VERSION, "color:#bd5d38;font-weight:bold;font-size:14px"); } catch (e) {}
 
 // ─────────────────────────────────────────────────────────────
@@ -103,6 +103,19 @@ const CAN_CREATE_TYPES = {
 // Generate a unique requestId for every write (idempotency)
 function genRequestId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+// Compact, browser-memory-only signature used to stop an unchanged form from
+// sending the same rejected command again. This is not a security hash and is
+// never persisted or logged.
+function clientPayloadSignature(value) {
+  var text = JSON.stringify(value || {});
+  var hash = 2166136261;
+  for (var i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return text.length + ":" + (hash >>> 0).toString(36);
 }
 
 // The PIN is exchanged once for a temporary opaque server session. The token is
@@ -260,10 +273,14 @@ async function fetchWithRetry(url, options, retries, metricAction) {
       if (!resp.ok) throw new Error("HTTP " + resp.status);
       var d = await resp.json();
       if (d.success === false) {
-        var reference = d.errorId || d.requestId || "";
+        var reference = d.errorId || (d.requestStatus === "FAILED_REVIEW_REQUIRED" ? d.requestId : "");
         var apiError = new Error((d.error || "API error") + (reference ? " Reference: " + reference : ""));
+        apiError.isApiError = true;
         apiError.requestId = d.requestId || "";
         apiError.errorId = d.errorId || "";
+        apiError.errorType = d.errorType || "";
+        apiError.retryable = d.retryable === true;
+        apiError.requestStatus = d.requestStatus || "";
         apiError.serverDurationMs = d.serverDurationMs || 0;
         throw apiError;
       }
@@ -278,6 +295,13 @@ async function fetchWithRetry(url, options, retries, metricAction) {
       }
       // Permission denials are authoritative and must not be retried.
       if (/^Forbidden:/i.test(String(e && e.message || ""))) {
+        recordClientPerformance(metricAction, Date.now() - requestStartedAt, e.serverDurationMs, false);
+        throw e;
+      }
+      // A parsed API rejection is authoritative. Retrying the same write cannot
+      // repair a business rule and used to replace the useful validation message
+      // with a misleading recovery warning on the second automatic attempt.
+      if (e && e.isApiError) {
         recordClientPerformance(metricAction, Date.now() - requestStartedAt, e.serverDurationMs, false);
         throw e;
       }
@@ -1870,6 +1894,7 @@ function MovModal({
   }]);
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState("");
+  const lastRejectedSubmissionRef = React.useRef(null);
   const [images, setImages] = React.useState([]); // { name, dataUrl, type }
   const [compressing, setCompressing] = React.useState(0); // tracks in-flight image compressions
   const fileInputRef = React.useRef(null);
@@ -2030,6 +2055,7 @@ function MovModal({
       setErr("Add each freebie product only once; increase its quantity instead of adding a duplicate line.");
       return;
     }
+    let submissionSignature = "";
     setBusy(true);
     setErr("");
     try {
@@ -2088,6 +2114,12 @@ function MovModal({
           unitCost: Number(l.cost) || ""
         }))
       };
+      submissionSignature = clientPayloadSignature(movPayload);
+      if (lastRejectedSubmissionRef.current && lastRejectedSubmissionRef.current.signature === submissionSignature) {
+        setErr(lastRejectedSubmissionRef.current.message + " Change the movement details before submitting again.");
+        setBusy(false);
+        return;
+      }
       // Photo attachments can exceed the GET URL-length budget — use POST when present.
       const res = hasImgs
         ? await apiWritePost("createMovement", user.email, movPayload)
@@ -2099,6 +2131,12 @@ function MovModal({
       onDone(`✅ ${res.movementID} saved as Draft${freebieMessage}${nextStep}`);
       onClose();
     } catch (e) {
+      if (e && e.errorType === "VALIDATION" && submissionSignature) {
+        lastRejectedSubmissionRef.current = {
+          signature: submissionSignature,
+          message: e.message
+        };
+      }
       setErr(e.message);
     }
     setBusy(false);

@@ -60,7 +60,7 @@ const WRITE_CONFIG = {
 };
 
 const OPERATIONS_CONFIG = {
-  VERSION:               "3.2-phase2-fba-freebie-integrity.1",
+  VERSION:               "3.2-phase2-validation-rejection.1",
   ERROR_PROPERTY_PREFIX: "SYOAT_OPERATIONAL_ERROR_",
   ERROR_RETENTION_DAYS:  90,
   MAX_ERROR_RECORDS:     100,
@@ -4699,13 +4699,13 @@ function cleanupRequestRegistry() {
     .map(key => ({ key: key, record: parseRequestRecord(all[key]) }))
     .sort((a, b) => Number(b.record && b.record.updatedAt || 0) - Number(a.record && a.record.updatedAt || 0));
 
-  let retainedCompleted = 0;
+  let retainedTerminal = 0;
   records.forEach(entry => {
     const updatedAt = Number(entry.record && entry.record.updatedAt || 0);
     const isRecovery = entry.record && ["IN_PROGRESS", "FAILED_REVIEW_REQUIRED"].includes(entry.record.status);
     if (isRecovery) return; // unresolved recovery evidence is never aged out automatically
-    retainedCompleted += 1;
-    if (!entry.record || updatedAt < cutoff || retainedCompleted > WRITE_CONFIG.MAX_REQUEST_RECORDS) {
+    retainedTerminal += 1;
+    if (!entry.record || updatedAt < cutoff || retainedTerminal > WRITE_CONFIG.MAX_REQUEST_RECORDS) {
       properties.deleteProperty(entry.key);
     }
   });
@@ -4762,7 +4762,18 @@ function runIdempotentWrite(action, body, staff) {
       replay.idempotentReplay = true;
       return replay;
     }
-    throw new Error("Recovery required for request " + requestId + " (status " + existing.status + "). Do not retry with a new requestId until it is reviewed.");
+    if (existing.status === "REJECTED_VALIDATION") {
+      const rejection = new Error(existing.error || "The command was rejected before any write.");
+      rejection.errorType = "VALIDATION";
+      rejection.retryable = false;
+      rejection.requestStatus = existing.status;
+      throw rejection;
+    }
+    const recoveryError = new Error("Recovery required for request " + requestId + " (status " + existing.status + "). Do not retry with a new requestId until it is reviewed.");
+    recoveryError.errorType = "RECOVERY";
+    recoveryError.retryable = false;
+    recoveryError.requestStatus = existing.status;
+    throw recoveryError;
   }
 
   const startedAt = Date.now();
@@ -4789,10 +4800,21 @@ function runIdempotentWrite(action, body, staff) {
     properties.setProperty(key, JSON.stringify(record));
     return result;
   } catch (error) {
-    record.status = "FAILED_REVIEW_REQUIRED";
+    const checkpoints = Array.isArray(record.checkpoints) ? record.checkpoints : [];
+    const validationRejectedBeforeWrite = checkpoints.length === 0 && isExpectedClientError(error && error.message || error);
+    record.status = validationRejectedBeforeWrite ? "REJECTED_VALIDATION" : "FAILED_REVIEW_REQUIRED";
     record.error = String(error && error.message || error).slice(0, 500);
     record.updatedAt = Date.now();
     properties.setProperty(key, JSON.stringify(record));
+    if (validationRejectedBeforeWrite && error && typeof error === "object") {
+      error.errorType = "VALIDATION";
+      error.retryable = false;
+      error.requestStatus = record.status;
+    } else if (error && typeof error === "object") {
+      error.errorType = "OPERATIONAL";
+      error.retryable = false;
+      error.requestStatus = record.status;
+    }
     throw error;
   } finally {
     ACTIVE_WRITE_REQUEST_KEY = "";
@@ -5181,7 +5203,16 @@ function operationalErrorResponse(error, action) {
   const message = String(error && error.message || error || "Request failed.");
   const expected = isExpectedClientError(message);
   const errorId = expected ? "" : recordOperationalError(error, action);
-  return err(expected ? safeClientErrorMessage(error) : "The request could not be completed safely.", errorId);
+  const details = expected ? {
+    errorType: String(error && error.errorType || "BUSINESS_RULE"),
+    retryable: error && typeof error.retryable === "boolean" ? error.retryable : false,
+    requestStatus: String(error && error.requestStatus || ""),
+  } : {
+    errorType: "OPERATIONAL",
+    retryable: false,
+    requestStatus: String(error && error.requestStatus || ""),
+  };
+  return err(expected ? safeClientErrorMessage(error) : "The request could not be completed safely.", errorId, details);
 }
 
 function baselineAuditDuplicateValues(rows, field) {
@@ -5511,10 +5542,21 @@ function ok(data) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-function err(msg, errorId) {
+function err(msg, errorId, details) {
   const serverDurationMs = CURRENT_REQUEST_STARTED_AT ? Math.max(0, Date.now() - CURRENT_REQUEST_STARTED_AT) : 0;
+  const safeDetails = details || {};
   return ContentService
-    .createTextOutput(JSON.stringify({ success: false, error: msg, requestId: CURRENT_CORRELATION_ID || "", errorId: errorId || "", serverDurationMs: serverDurationMs, ts: now() }))
+    .createTextOutput(JSON.stringify({
+      success: false,
+      error: msg,
+      requestId: CURRENT_CORRELATION_ID || "",
+      errorId: errorId || "",
+      errorType: String(safeDetails.errorType || ""),
+      retryable: safeDetails.retryable === true,
+      requestStatus: String(safeDetails.requestStatus || ""),
+      serverDurationMs: serverDurationMs,
+      ts: now(),
+    }))
     .setMimeType(ContentService.MimeType.JSON);
 }
 

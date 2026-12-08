@@ -4,7 +4,9 @@
 
 The Phase 2 staging candidate adds `serverDurationMs` to both success and error envelopes. It is a non-negative execution duration only; it contains no request body, identity, PIN, PIN hash/salt, session token, file reference or business data. The active frontend combines this with browser round-trip duration in memory for Founder/Co-Founder System Health review. Refresh/logout clears the browser aggregate, and no performance record is written to the workbook or Drive.
 
-Generated/verified from local sources on 2026-11-18.
+Error envelopes also expose bounded control metadata: `errorType`, `retryable` and `requestStatus`. A recognized pre-write business rejection reports `VALIDATION`, `false` and `REJECTED_VALIDATION`; a partial or uncertain write reports its recovery state. These fields contain no payload or identity. The frontend never automatically retries a parsed API rejection and continues to retry only transport failures.
+
+Generated/verified from local sources on 2026-12-08.
 
 ## Purpose
 
