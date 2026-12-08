@@ -1,6 +1,6 @@
 # Write Concurrency, Idempotency and Recovery
 
-Status: Work Package 5 implemented and verified locally; not deployed.
+Status: Phase 2 validation/recovery separation implemented and verified locally; not deployed.
 
 ## Serialized write boundary
 
@@ -22,10 +22,15 @@ Records are stored in Script Properties under a hashed `SYOAT_WRITE_REQUEST_` ke
 | --- | --- | --- |
 | `IN_PROGRESS` | Command began but has no durable outcome yet | Blocked; review first |
 | `COMPLETED` | Command and result completed | Original result returns with `idempotentReplay: true` |
+| `REJECTED_VALIDATION` | A recognized business rule rejected the command before the first write checkpoint | Same request returns the same correction; it is excluded from recovery |
 | `FAILED_REVIEW_REQUIRED` | Command threw and may have partially written | Blocked; review first |
 | `RESOLVED_NO_RETRY` | Founder reviewed and closed the item | Permanently blocked |
 
-Completed records are retained for 30 days, with at most 500 completed records retained to stay within Script Properties quotas. Unresolved recovery evidence is never automatically aged out. Reusing a request ID with a different action, employee or payload fails as a collision.
+Completed and validation-rejected records are retained for 30 days, with at most 500 terminal records retained to stay within Script Properties quotas. Unresolved recovery evidence is never automatically aged out. Reusing a request ID with a different action, employee or payload fails as a collision.
+
+A recognized validation message becomes `REJECTED_VALIDATION` only when the durable request has no checkpoint. Once any ID/allocation/write checkpoint exists, every failure remains `FAILED_REVIEW_REQUIRED` even if its wording resembles a business rule. This prevents harmless validation from polluting recovery without weakening partial-write containment.
+
+The browser does not automatically retry a parsed API rejection. Record Movement preserves the open form and attachments, displays the exact correction, and blocks an unchanged validation-rejected payload until the operator changes the movement details. Network/HTTP transport failures retain bounded retry behavior.
 
 ## Aggregate commit ordering
 

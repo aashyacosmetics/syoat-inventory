@@ -74,7 +74,7 @@ test("local Apps Script harness executes the health route", () => {
   assert.equal(response.success, true);
   assert.equal(response.data.service, "Syoat ERP");
   assert.equal(response.data.status, "ok");
-  assert.equal(response.data.version, "3.2-phase2-fba-freebie-integrity.1");
+  assert.equal(response.data.version, "3.2-phase2-validation-rejection.1");
 });
 
 test("Founder inventory baseline audit reuses canonical stock and performs no writes", () => {
@@ -1163,6 +1163,24 @@ test("FBA Dispatch requires an open shipment, matching Amazon reference, and pla
   assert.equal(approved.success, true, JSON.stringify(approved));
   assert.equal(approved.data.shipmentLifecycle.status, "In Transit");
 
+  const rejectedCreateCommand = {
+    ...base,
+    requestId: "req-fba-dispatch-exhausted-0001",
+  };
+  const rejectedCreate = post(harness, rejectedCreateCommand);
+  assert.equal(rejectedCreate.success, false);
+  assert.match(rejectedCreate.error, /exceeds the selected shipment plan/);
+  assert.equal(rejectedCreate.errorType, "VALIDATION");
+  assert.equal(rejectedCreate.retryable, false);
+  assert.equal(rejectedCreate.requestStatus, "REJECTED_VALIDATION");
+  assert.equal(harness.call("listWriteRecoveryRecords").some(record => record.requestId === rejectedCreateCommand.requestId), false);
+
+  const rejectedReplay = post(harness, rejectedCreateCommand);
+  assert.equal(rejectedReplay.success, false);
+  assert.equal(rejectedReplay.error, rejectedCreate.error);
+  assert.equal(rejectedReplay.requestStatus, "REJECTED_VALIDATION");
+  assert.doesNotMatch(rejectedReplay.error, /Recovery required/);
+
   const silentRelink = post(harness, {
     action: "linkMovementToShipment",
     sessionToken: signedIn.sessionToken,
@@ -2039,6 +2057,17 @@ test("partial aggregate failure is hidden and recorded for manual recovery", () 
   const retry = post(harness, command);
   assert.equal(retry.success, false);
   assert.match(retry.error, /Recovery required/);
+  assert.equal(retry.errorType, "RECOVERY");
+  assert.equal(retry.requestStatus, "FAILED_REVIEW_REQUIRED");
+});
+
+test("frontend stops API replays for validation responses and unchanged rejected movement forms", () => {
+  const source = readProjectFile("syoat-app.js");
+  assert.match(source, /apiError\.isApiError = true/);
+  assert.match(source, /if \(e && e\.isApiError\)/);
+  assert.match(source, /lastRejectedSubmissionRef/);
+  assert.match(source, /Change the movement details before submitting again/);
+  assert.match(source, /clientPayloadSignature\(movPayload\)/);
 });
 
 test("PIN migration hashes unique plaintext PINs and clears the readable cells", () => {

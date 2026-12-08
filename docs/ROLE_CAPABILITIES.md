@@ -1,6 +1,6 @@
 # Role and Capability Matrix
 
-Status: production access policy remains unchanged; local backend candidate `3.2-phase2-fba-freebie-integrity.1` adds no capability and retains all deployed authorization rules. The production-accepted same-date snapshot replacement remains under `amazon.reconciliation.create`, while the Founder-only baseline/historical controls remain under their existing capabilities.
+Status: production access policy remains unchanged; local backend candidate `3.2-phase2-validation-rejection.1` adds no capability and retains all deployed authorization rules. The production-accepted same-date snapshot replacement remains under `amazon.reconciliation.create`, while the Founder-only baseline/historical controls remain under their existing capabilities.
 
 ## Enforcement model
 

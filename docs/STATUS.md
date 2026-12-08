@@ -1,6 +1,16 @@
 # Current Status and Handoff
 
-Last updated: 2026-12-03
+Last updated: 2026-12-08
+
+### 2026-12-08 — Validation/recovery separation prepared locally
+
+- Status: local candidate complete; production remains unchanged. Backend `3.2-phase2-validation-rejection.1` and frontend `20261208-validation-rejection.1` implement D-039 without changing any action capability or stock calculation.
+- Behavior: recognized business validation that fails before the first durable checkpoint is stored as terminal `REJECTED_VALIDATION`, returns `errorType:VALIDATION`, `retryable:false` and the exact safe correction, and is excluded from recovery/system-health lists. The same request ID replays the same rejection. Any failure after a checkpoint remains `FAILED_REVIEW_REQUIRED`.
+- Frontend: parsed API errors are authoritative and no longer enter the three-attempt transport retry loop. Record Movement preserves the form and attachments after rejection and blocks the same unchanged payload until movement details change; network/HTTP transport failures still use bounded retry.
+- Files changed: `Code.gs`, `syoat-app.js`, `index.html`, `tests/apps-script-baseline.test.mjs`, `tests/phase-2-performance.test.mjs`, `docs/API_CATALOG.md`, `docs/ROLE_CAPABILITIES.md`, `docs/WRITE_INTEGRITY.md`, `docs/DECISIONS.md`, `docs/CHANGELOG.md` and this handoff.
+- Checks performed: all 106 automated tests passed; the localhost-only staging-isolation test was rerun with loopback permission after the restricted run blocked its socket. Backend/frontend syntax, the 57-action API catalogue, environment-template isolation and final whitespace validation passed.
+- Production actions still required: protected review/merge; owner deployment of merged `Code.gs`; owner publication of `index.html` and `syoat-app.js`; verify both versions; reproduce one harmless validation correction and confirm no recovery marker; then run recovery and system-health audits. No live-data repair is part of this release.
+- Risks and next recommended task: do not classify a post-checkpoint error as harmless validation. After release verification, return to the separately controlled FBA Freebie integrity recovery and then resume the marketplace bridge.
 
 ### 2026-12-03 — FBA Freebie integrity prevention prepared locally; production recovery remains paused
 
