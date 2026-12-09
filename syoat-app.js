@@ -17,7 +17,7 @@ const SYOAT_LOGO = "syoat-logo.png";
 // Keep this identical to the ?v= cache-buster in index.html — it is printed on
 // the login screen and in the console, so a stale value mislabels every
 // troubleshooting screenshot. (Was left at 20260712-live5 until 2026-08-06.)
-const BUILD_VERSION = "20261208-validation-rejection.1";
+const BUILD_VERSION = "20261208-fba-shipment-line-mapping.1";
 try { console.log("%cSyoat ERP — build " + BUILD_VERSION, "color:#bd5d38;font-weight:bold;font-size:14px"); } catch (e) {}
 
 // ─────────────────────────────────────────────────────────────
@@ -2002,11 +2002,16 @@ function MovModal({
   function removeImage(i) {
     setImages(imgs => imgs.filter((_, j) => j !== i));
   }
-  const addLine = () => setLines(l => [...l, {
-    pid: products[0]?.ProductID || "",
-    qty: "",
-    cost: ""
-  }]);
+  const addLine = () => setLines(currentLines => {
+    const nextProduct = selectableMovementProducts.find(product =>
+      !currentLines.some(line => line.pid === product.ProductID)
+    ) || selectableMovementProducts[0];
+    return [...currentLines, {
+      pid: nextProduct?.ProductID || "",
+      qty: "",
+      cost: ""
+    }];
+  });
   const remLine = i => setLines(l => l.filter((_, j) => j !== i));
   const setLine = (i, k, v) => setLines(l => l.map((x, j) => j === i ? {
     ...x,
@@ -2045,6 +2050,11 @@ function MovModal({
     }
     if ((type === "FBA Dispatch" || type === "FBA Receipt") && !refNo.trim()) {
       setErr("Enter the Amazon Shipment ID in Reference No.");
+      return;
+    }
+    if ((type === "FBA Dispatch" || type === "FBA Receipt") &&
+        (!selectedFbaProductIDs || lines.some(line => !selectedFbaProductIDs.has(line.pid)))) {
+      setErr("A product line no longer matches the selected FBA shipment. Re-select the shipment and product lines before submitting.");
       return;
     }
     if (type === "FBA Dispatch" && freebieLines.some(line => !line.pid || !line.qty || isNaN(Number(line.qty)) || Number(line.qty) <= 0 || !Number.isInteger(Number(line.qty)))) {
