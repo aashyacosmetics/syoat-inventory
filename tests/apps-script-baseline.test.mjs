@@ -2070,6 +2070,14 @@ test("frontend stops API replays for validation responses and unchanged rejected
   assert.match(source, /clientPayloadSignature\(movPayload\)/);
 });
 
+test("FBA movement lines retain only products from the selected shipment", () => {
+  const source = readProjectFile("syoat-app.js");
+  assert.match(source, /const nextProduct = selectableMovementProducts\.find/);
+  assert.match(source, /!currentLines\.some\(line => line\.pid === product\.ProductID\)/);
+  assert.match(source, /lines\.some\(line => !selectedFbaProductIDs\.has\(line\.pid\)\)/);
+  assert.match(source, /A product line no longer matches the selected FBA shipment/);
+});
+
 test("PIN migration hashes unique plaintext PINs and clears the readable cells", () => {
   const sheets = fixtureSheets();
   sheets.App_Logins = objectsToRows([

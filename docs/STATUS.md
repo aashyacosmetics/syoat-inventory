@@ -2,6 +2,15 @@
 
 Last updated: 2026-12-08
 
+### 2026-12-08 — Shipment-linked FBA product-line mapping fix prepared locally
+
+- Status: local frontend candidate prepared; production remains unchanged. Frontend `20261208-fba-shipment-line-mapping.1` preserves the selected shipment as the source of truth for FBA Dispatch and FBA Receipt product lines.
+- Root cause and behavior: `+ Add Line` previously stored the first global product ID even though the selector displayed only products from the selected shipment. A browser could therefore show a valid planned product while submitting hidden `PRD-P001`. New lines now initialize from the visible shipment-product list, prefer an unused planned product and fall back only within that list. A pre-submit invariant blocks any FBA line whose stored product ID is not in the selected shipment.
+- Files changed: `syoat-app.js`, `index.html`, `tests/apps-script-baseline.test.mjs`, `docs/CHANGELOG.md` and this handoff.
+- Checks performed: all 107 automated tests passed, including the new shipment-line regression and the localhost staging-isolation test. Backend/frontend syntax, the 57-action API catalogue, environment-template isolation and final whitespace validation passed.
+- Production actions still required: protected review/merge and owner publication of `index.html` and `syoat-app.js`. No `Code.gs` deployment or live-data repair is required for this fix.
+- Risks and next recommended task: after publication, open a fresh FBA Dispatch for `SHIP-013`, add each planned product line and confirm the displayed product IDs and quantities before recording. Do not retry the earlier rejected request; it performed no write.
+
 ### 2026-12-08 — Validation/recovery separation prepared locally
 
 - Status: local candidate complete; production remains unchanged. Backend `3.2-phase2-validation-rejection.1` and frontend `20261208-validation-rejection.1` implement D-039 without changing any action capability or stock calculation.
